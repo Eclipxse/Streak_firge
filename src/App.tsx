@@ -37,7 +37,7 @@ import {
 } from 'lucide-react'
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import heroImage from './assets/streak-forge-hero.png'
+import gothicSeraph from './assets/gothic-seraph.png'
 import './App.css'
 
 type Difficulty = 'Tiny' | 'Core' | 'Stretch'
@@ -459,38 +459,7 @@ function App() {
       try {
         const repo = normalizeRepoName(repoOverride)
         const since = addDays(new Date(), -31).toISOString()
-        const response = await fetch(
-          `https://api.github.com/users/${encodeURIComponent(
-            username,
-          )}/events/public?per_page=60`,
-          {
-            headers: {
-              Accept: 'application/vnd.github+json',
-            },
-          },
-        )
-
-        if (!response.ok) {
-          const rateRemaining = response.headers.get('x-ratelimit-remaining')
-          const message =
-            response.status === 404
-              ? `Could not find @${username}.`
-              : rateRemaining === '0'
-                ? 'GitHub rate limit hit. Try again later.'
-                : `GitHub returned ${response.status}.`
-
-          setGithubActivity({
-            checkedAt: new Date().toISOString(),
-            message,
-            pushes: [],
-            status: 'error',
-          })
-          return
-        }
-
-        const events = (await response.json()) as GitHubEvent[]
-        const eventPushes = normalizePushEvents(events)
-        let repoPushes: GitHubPush[] = []
+        let pushes: GitHubPush[] = []
 
         if (repo.includes('/')) {
           const repoResponse = await fetch(
@@ -504,13 +473,59 @@ function App() {
             },
           )
 
-          if (repoResponse.ok) {
-            const commits = (await repoResponse.json()) as GitHubCommit[]
-            repoPushes = normalizeRepoCommits(repo, commits)
-          }
-        }
+          if (!repoResponse.ok) {
+            const rateRemaining = repoResponse.headers.get('x-ratelimit-remaining')
+            const message =
+              repoResponse.status === 404
+                ? `Could not find ${repo}.`
+                : rateRemaining === '0'
+                  ? 'GitHub rate limit hit. Try again later.'
+                  : `GitHub returned ${repoResponse.status}.`
 
-        const pushes = mergePushes(eventPushes, repoPushes)
+            setGithubActivity({
+              checkedAt: new Date().toISOString(),
+              message,
+              pushes: [],
+              status: 'error',
+            })
+            return
+          }
+
+          const commits = (await repoResponse.json()) as GitHubCommit[]
+          pushes = normalizeRepoCommits(repo, commits)
+        } else {
+          const response = await fetch(
+            `https://api.github.com/users/${encodeURIComponent(
+              username,
+            )}/events/public?per_page=60`,
+            {
+              headers: {
+                Accept: 'application/vnd.github+json',
+              },
+            },
+          )
+
+          if (!response.ok) {
+            const rateRemaining = response.headers.get('x-ratelimit-remaining')
+            const message =
+              response.status === 404
+                ? `Could not find @${username}.`
+                : rateRemaining === '0'
+                  ? 'GitHub rate limit hit. Try again later.'
+                  : `GitHub returned ${response.status}.`
+
+            setGithubActivity({
+              checkedAt: new Date().toISOString(),
+              message,
+              pushes: [],
+              status: 'error',
+            })
+            return
+          }
+
+          const events = (await response.json()) as GitHubEvent[]
+          pushes = normalizePushEvents(events)
+        }
 
         setState((previous) => {
           const nextState = {
@@ -852,7 +867,8 @@ function App() {
               </div>
 
               <div className="hero-slab">
-                <img src={heroImage} alt="" />
+                <div className="halo-crown" aria-hidden="true" />
+                <img src={gothicSeraph} alt="" />
                 <div className="scan-beam" />
               </div>
             </div>

@@ -1,17 +1,17 @@
 # Streak Forge
 
-A polished daily coding quest tracker for keeping a GitHub streak alive.
+A gothic-seraph daily coding cockpit for keeping a GitHub streak alive.
 
-Streak Forge watches public GitHub push activity and a chosen GitHub repository,
-gives you a small backup quest for the day, tracks completed days in localStorage,
-and prepares a commit command so the daily ritual stays focused.
+Streak Forge watches a chosen GitHub repository, gives you a small backup quest
+for the day, tracks completed days in localStorage, and prepares a commit command
+so the daily ritual stays focused.
 
 ## Features
 
 - Daily coding quest generator
 - GitHub username connection
-- Public push detection from GitHub Events
 - Direct watched-repository commit detection
+- Public GitHub Events fallback when no watched repo is set
 - Automatic refresh every 2 minutes
 - One-click completion for today's quest
 - Active streak, push count, and quest stats
@@ -19,6 +19,7 @@ and prepares a commit command so the daily ritual stays focused.
 - LocalStorage persistence
 - Markdown export of completed quests
 - Copyable Git commit command
+- Gothic angel ink visual system
 
 ## Tech
 
