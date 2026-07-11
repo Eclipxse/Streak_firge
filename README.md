@@ -2,15 +2,16 @@
 
 A polished daily coding quest tracker for keeping a GitHub streak alive.
 
-Streak Forge watches public GitHub push activity, gives you a small backup quest
-for the day, tracks completed days in localStorage, and prepares a commit command
-so the daily ritual stays focused.
+Streak Forge watches public GitHub push activity and a chosen GitHub repository,
+gives you a small backup quest for the day, tracks completed days in localStorage,
+and prepares a commit command so the daily ritual stays focused.
 
 ## Features
 
 - Daily coding quest generator
 - GitHub username connection
 - Public push detection from GitHub Events
+- Direct watched-repository commit detection
 - Automatic refresh every 2 minutes
 - One-click completion for today's quest
 - Active streak, push count, and quest stats
@@ -42,7 +43,7 @@ npm run build
 ## Daily Roadmap
 
 1. Day 1: MVP quest tracker and visual system
-2. Day 2: GitHub username input and public push detection
+2. Day 2: GitHub username input and watched-repository push detection
 3. Day 3: Private repo support with a GitHub token or backend proxy
 4. Day 4: Contribution-style heatmap
 5. Day 5: Difficulty and category filters

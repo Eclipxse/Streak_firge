@@ -6,23 +6,34 @@ import {
   Check,
   CheckCircle2,
   Clock3,
+  Command,
   Copy,
+  Database,
   Download,
   ExternalLink,
   Flame,
+  Gauge,
   GitBranch,
+  GitCommitHorizontal,
   History,
-  Radio,
+  Layers3,
+  ListFilter,
+  Radar,
   RefreshCcw,
+  Route,
   Search,
   ShieldCheck,
   Shuffle,
+  SlidersHorizontal,
+  SquareActivity,
   Target,
   Terminal,
-  Trophy,
+  TrendingUp,
   Undo2,
   User,
   Wifi,
+  Workflow,
+  Zap,
 } from 'lucide-react'
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -30,6 +41,7 @@ import heroImage from './assets/streak-forge-hero.png'
 import './App.css'
 
 type Difficulty = 'Tiny' | 'Core' | 'Stretch'
+type ActivityFilter = 'all' | 'github' | 'quest'
 
 type Quest = {
   id: string
@@ -85,6 +97,17 @@ type GitHubEvent = {
   type: string
 }
 
+type GitHubCommit = {
+  commit: {
+    author?: {
+      date?: string
+    }
+    message?: string
+  }
+  html_url: string
+  sha: string
+}
+
 type TimelineItem = {
   date: string
   detail: string
@@ -95,16 +118,26 @@ type TimelineItem = {
   type: 'github' | 'quest'
 }
 
+type RepoSummary = {
+  commits: number
+  lastPush: string
+  name: string
+  pushes: number
+  url: string
+}
+
 const STORAGE_KEY = 'streak-forge-state-v2'
 const LEGACY_STORAGE_KEY = 'streak-forge-state-v1'
 const GITHUB_USER_KEY = 'streak-forge-github-user-v1'
+const WATCHED_REPO_KEY = 'streak-forge-watched-repo-v1'
 const DEFAULT_GITHUB_USER = 'Eclipxse'
+const DEFAULT_WATCHED_REPO = 'Eclipxse/Streak_firge'
 
 const questBank: Quest[] = [
   {
     id: 'ui-motion-button',
     category: 'Frontend',
-    detail: 'Ship one button with a deliberate hover, focus, and pressed state.',
+    detail: 'Ship one button with deliberate hover, focus, and pressed states.',
     difficulty: 'Tiny',
     points: 20,
     title: 'Make one interaction feel expensive',
@@ -229,6 +262,8 @@ const createDefaultState = (todayKey: string): StoredState => ({
 })
 
 const normalizeUsername = (value: string) => value.trim().replace(/^@+/, '')
+const normalizeRepoName = (value: string) =>
+  value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/+$/, '')
 
 const loadGithubUser = () => {
   if (typeof window === 'undefined') {
@@ -238,6 +273,17 @@ const loadGithubUser = () => {
   return (
     normalizeUsername(window.localStorage.getItem(GITHUB_USER_KEY) ?? '') ||
     DEFAULT_GITHUB_USER
+  )
+}
+
+const loadWatchedRepo = () => {
+  if (typeof window === 'undefined') {
+    return DEFAULT_WATCHED_REPO
+  }
+
+  return (
+    normalizeRepoName(window.localStorage.getItem(WATCHED_REPO_KEY) ?? '') ||
+    DEFAULT_WATCHED_REPO
   )
 }
 
@@ -297,7 +343,7 @@ const mergePushes = (existingPushes: GitHubPush[], nextPushes: GitHubPush[]) => 
 
   return Array.from(byId.values())
     .sort((first, second) => second.createdAt.localeCompare(first.createdAt))
-    .slice(0, 80)
+    .slice(0, 100)
 }
 
 const normalizePushEvents = (events: GitHubEvent[]) =>
@@ -316,12 +362,24 @@ const normalizePushEvents = (events: GitHubEvent[]) =>
         commitUrl: sha ? `https://github.com/${repo}/commit/${sha}` : `https://github.com/${repo}`,
         createdAt: event.created_at,
         date: formatDateKey(new Date(event.created_at)),
-        id: event.id,
+        id: sha ? `commit-${sha}` : `event-${event.id}`,
         message,
         repo,
         repoUrl: `https://github.com/${repo}`,
       }
     })
+
+const normalizeRepoCommits = (repo: string, commits: GitHubCommit[]) =>
+  commits.map((commit) => ({
+    commitCount: 1,
+    commitUrl: commit.html_url,
+    createdAt: commit.commit.author?.date ?? new Date().toISOString(),
+    date: formatDateKey(new Date(commit.commit.author?.date ?? Date.now())),
+    id: `commit-${commit.sha}`,
+    message: commit.commit.message?.split('\n')[0] || 'Commit pushed',
+    repo,
+    repoUrl: `https://github.com/${repo}`,
+  }))
 
 const makeExport = (items: TimelineItem[]) => {
   const lines = [
@@ -335,14 +393,42 @@ const makeExport = (items: TimelineItem[]) => {
   return lines.join('\n')
 }
 
+const formatRelativeTime = (isoDate?: string) => {
+  if (!isoDate) {
+    return 'No sync yet'
+  }
+
+  const deltaMs = Date.now() - new Date(isoDate).getTime()
+  const minutes = Math.max(0, Math.floor(deltaMs / 60_000))
+
+  if (minutes < 1) {
+    return 'Just now'
+  }
+
+  if (minutes < 60) {
+    return `${minutes}m ago`
+  }
+
+  const hours = Math.floor(minutes / 60)
+
+  if (hours < 24) {
+    return `${hours}h ago`
+  }
+
+  return `${Math.floor(hours / 24)}d ago`
+}
+
 function App() {
   const today = useMemo(() => new Date(), [])
   const todayKey = formatDateKey(today)
   const [{ completions, currentDate, currentQuest, detectedPushes }, setState] =
     useState(() => loadState(todayKey))
   const [githubUser, setGithubUser] = useState(loadGithubUser)
+  const [watchedRepo, setWatchedRepo] = useState(loadWatchedRepo)
   const [draftGithubUser, setDraftGithubUser] = useState(githubUser)
+  const [draftWatchedRepo, setDraftWatchedRepo] = useState(watchedRepo)
   const [copied, setCopied] = useState(false)
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all')
   const [githubActivity, setGithubActivity] = useState<GitHubActivity>({
     message: 'Ready to sync public GitHub pushes.',
     pushes: [],
@@ -350,7 +436,7 @@ function App() {
   })
 
   const fetchGithubActivity = useCallback(
-    async (targetUser: string, silent = false) => {
+    async (targetUser: string, silent = false, repoOverride = watchedRepo) => {
       const username = normalizeUsername(targetUser)
 
       if (!username) {
@@ -371,6 +457,8 @@ function App() {
       }
 
       try {
+        const repo = normalizeRepoName(repoOverride)
+        const since = addDays(new Date(), -31).toISOString()
         const response = await fetch(
           `https://api.github.com/users/${encodeURIComponent(
             username,
@@ -401,7 +489,28 @@ function App() {
         }
 
         const events = (await response.json()) as GitHubEvent[]
-        const pushes = normalizePushEvents(events)
+        const eventPushes = normalizePushEvents(events)
+        let repoPushes: GitHubPush[] = []
+
+        if (repo.includes('/')) {
+          const repoResponse = await fetch(
+            `https://api.github.com/repos/${repo}/commits?author=${encodeURIComponent(
+              username,
+            )}&since=${encodeURIComponent(since)}&per_page=60`,
+            {
+              headers: {
+                Accept: 'application/vnd.github+json',
+              },
+            },
+          )
+
+          if (repoResponse.ok) {
+            const commits = (await repoResponse.json()) as GitHubCommit[]
+            repoPushes = normalizeRepoCommits(repo, commits)
+          }
+        }
+
+        const pushes = mergePushes(eventPushes, repoPushes)
 
         setState((previous) => {
           const nextState = {
@@ -419,7 +528,7 @@ function App() {
           checkedAt: new Date().toISOString(),
           message:
             todaysPushes.length > 0
-              ? `${todaysPushes.length} push event${
+              ? `${todaysPushes.length} public push event${
                   todaysPushes.length === 1 ? '' : 's'
                 } found today.`
               : 'No public push found for today yet.',
@@ -435,7 +544,7 @@ function App() {
         })
       }
     },
-    [todayKey],
+    [todayKey, watchedRepo],
   )
 
   useEffect(() => {
@@ -465,9 +574,46 @@ function App() {
   const completedToday = completedDates.has(todayKey)
   const todayPushes = detectedPushes.filter((push) => push.date === todayKey)
   const streak = calculateStreak(completedDates, todayKey)
-  const days = Array.from({ length: 21 }, (_, index) =>
-    addDays(today, index - 20),
+  const days = Array.from({ length: 28 }, (_, index) =>
+    addDays(today, index - 27),
   )
+  const commitsDetected = detectedPushes.reduce(
+    (sum, push) => sum + push.commitCount,
+    0,
+  )
+  const streakProgress = Math.min(100, Math.round((streak / 28) * 100))
+  const commandLine = `git add . && git commit -m "feat: complete ${todayKey} quest" && git push`
+  const latestPush = detectedPushes[0]
+  const syncAge = formatRelativeTime(githubActivity.checkedAt)
+
+  const repoSummaries = useMemo<RepoSummary[]>(() => {
+    const byRepo = new Map<string, RepoSummary>()
+
+    for (const push of detectedPushes) {
+      const current = byRepo.get(push.repo)
+
+      if (!current) {
+        byRepo.set(push.repo, {
+          commits: push.commitCount,
+          lastPush: push.createdAt,
+          name: push.repo,
+          pushes: 1,
+          url: push.repoUrl,
+        })
+        continue
+      }
+
+      current.commits += push.commitCount
+      current.pushes += 1
+      current.lastPush =
+        push.createdAt > current.lastPush ? push.createdAt : current.lastPush
+    }
+
+    return Array.from(byRepo.values())
+      .sort((first, second) => second.lastPush.localeCompare(first.lastPush))
+      .slice(0, 4)
+  }, [detectedPushes])
+
   const timelineItems = useMemo<TimelineItem[]>(
     () =>
       [
@@ -492,15 +638,24 @@ function App() {
         })),
       ]
         .sort((first, second) => second.date.localeCompare(first.date))
-        .slice(0, 8),
+        .slice(0, 12),
     [completions, detectedPushes],
   )
-  const latestPush = detectedPushes[0]
+
+  const filteredTimeline = timelineItems.filter((item) =>
+    activityFilter === 'all' ? true : item.type === activityFilter,
+  )
+
   const todayStatus = githubCompletedToday
     ? 'Push detected'
     : manualCompletedToday
       ? 'Quest saved'
-      : 'Waiting for push'
+      : 'Open'
+  const todayDetail = githubCompletedToday
+    ? todayPushes[0]?.repo ?? 'GitHub activity'
+    : manualCompletedToday
+      ? 'Manual completion counted'
+      : 'Awaiting push'
   const githubSignalStatus = githubCompletedToday
     ? 'connected'
     : githubActivity.status
@@ -509,26 +664,24 @@ function App() {
         todayPushes.length === 1 ? '' : 's'
       } saved today.`
     : githubActivity.message
-  const statusDetail = githubCompletedToday
-    ? latestPush?.repo ?? 'GitHub activity'
-    : manualCompletedToday
-      ? 'Manual completion counted'
-      : `Watching @${githubUser}`
-  const commitCommand = `git add . && git commit -m "feat: complete ${todayKey} quest" && git push`
 
   const persistState = (nextState: StoredState) => {
     setState(nextState)
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState))
   }
 
-  const saveGithubUser = (event: FormEvent<HTMLFormElement>) => {
+  const saveGithubSettings = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
     const username = normalizeUsername(draftGithubUser)
+    const repo = normalizeRepoName(draftWatchedRepo)
     setDraftGithubUser(username)
+    setDraftWatchedRepo(repo)
     setGithubUser(username)
+    setWatchedRepo(repo)
     window.localStorage.setItem(GITHUB_USER_KEY, username)
-    void fetchGithubActivity(username)
+    window.localStorage.setItem(WATCHED_REPO_KEY, repo)
+    void fetchGithubActivity(username, false, repo)
   }
 
   const rerollQuest = () => {
@@ -573,11 +726,11 @@ function App() {
     })
   }
 
-  const copyCommitCommand = async () => {
+  const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText(commitCommand)
+      await navigator.clipboard.writeText(commandLine)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      window.setTimeout(() => setCopied(false), 1500)
     } catch {
       setCopied(false)
     }
@@ -597,283 +750,384 @@ function App() {
 
   return (
     <main className="app-shell">
-      <div className="ambient-grid" aria-hidden="true" />
+      <div className="ambient-layer" aria-hidden="true" />
 
-      <header className="topbar">
-        <a className="brand-mark" href="#today" aria-label="Streak Forge home">
-          <span className="brand-icon">
-            <Flame size={17} strokeWidth={2.4} />
+      <aside className="side-rail" aria-label="Workspace navigation">
+        <a className="brand-lockup" href="#overview" aria-label="Streak Forge home">
+          <span className="brand-glyph">
+            <Flame size={18} strokeWidth={2.4} />
           </span>
-          <span>Streak Forge</span>
+          <span className="brand-copy">
+            <strong>Streak Forge</strong>
+            <small>GitHub cockpit</small>
+          </span>
         </a>
 
-        <div className="topbar-status" data-state={completedToday ? 'done' : 'open'}>
-          {completedToday ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}
-          <span>{todayStatus}</span>
-        </div>
-      </header>
+        <nav className="rail-nav">
+          <a href="#overview" aria-label="Overview">
+            <Gauge size={18} />
+          </a>
+          <a href="#activity" aria-label="Activity">
+            <SquareActivity size={18} />
+          </a>
+          <a href="#command" aria-label="Command">
+            <Terminal size={18} />
+          </a>
+        </nav>
 
-      <section className="dashboard-grid" id="today">
-        <section className="today-panel">
-          <div className="today-copy">
-            <p className="section-kicker">
-              <CalendarDays size={16} />
+        <div className="rail-meter" aria-label="Streak progress">
+          <div className="meter-track">
+            <span style={{ height: `${streakProgress}%` }} />
+          </div>
+          <small>{streakProgress}%</small>
+        </div>
+      </aside>
+
+      <section className="workspace">
+        <header className="command-bar">
+          <div className="workspace-title">
+            <p>
+              <CalendarDays size={15} />
               {today.toLocaleDateString(undefined, {
                 day: 'numeric',
                 month: 'short',
                 weekday: 'short',
               })}
             </p>
-            <h1>{completedToday ? 'Your streak is locked.' : 'Push today, keep the chain alive.'}</h1>
-            <p>{statusDetail}</p>
+            <h1>{completedToday ? 'Streak secured.' : 'Ship once. Let GitHub prove it.'}</h1>
           </div>
 
-          <div className="hero-window" aria-hidden="true">
-            <img src={heroImage} alt="" />
-            <div className="hero-scan" />
-          </div>
-
-          <div className="metric-row" aria-label="Streak stats">
-            <div>
-              <strong>{streak}</strong>
-              <span>Streak</span>
-            </div>
-            <div>
-              <strong>{detectedPushes.length}</strong>
-              <span>Pushes</span>
-            </div>
-            <div>
-              <strong>{completions.length}</strong>
-              <span>Quests</span>
-            </div>
-          </div>
-        </section>
-
-        <section className="github-panel" aria-labelledby="github-title">
-          <div className="panel-heading">
-            <div>
-              <p className="section-kicker">
-                <Radio size={16} />
-                Live signal
-              </p>
-              <h2 id="github-title">GitHub activity</h2>
-            </div>
+          <div className="command-actions">
+            <span className="status-chip" data-state={completedToday ? 'done' : 'open'}>
+              {completedToday ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}
+              {todayStatus}
+            </span>
             <button
               aria-label="Refresh GitHub activity"
               type="button"
               onClick={() => void fetchGithubActivity(githubUser)}
             >
               <RefreshCcw size={17} />
-              Refresh
+              Sync
             </button>
           </div>
+        </header>
 
-          <form className="github-form" onSubmit={saveGithubUser}>
-            <label htmlFor="github-user">
-              <User size={16} />
-              <span>GitHub username</span>
-            </label>
-            <div className="input-row">
-              <input
-                id="github-user"
-                placeholder="username"
-                type="text"
-                value={draftGithubUser}
-                onChange={(event) => setDraftGithubUser(event.target.value)}
-              />
-              <button type="submit">
-                <Search size={17} />
-                Connect
-              </button>
+        <section className="tool-grid" id="overview">
+          <section className="primary-panel today-cockpit">
+            <div className="panel-head">
+              <div>
+                <p className="panel-kicker">
+                  <Radar size={15} />
+                  Today
+                </p>
+                <h2>{todayDetail}</h2>
+              </div>
+              {completedToday ? (
+                <button type="button" onClick={undoToday}>
+                  <Undo2 size={17} />
+                  Undo
+                </button>
+              ) : null}
             </div>
-          </form>
 
-          <div className="signal-card" data-state={githubSignalStatus}>
-            <div className="signal-icon">
-              {githubSignalStatus === 'error' ? (
-                <AlertCircle size={22} />
+            <div className="cockpit-body">
+              <div className="streak-orbit" aria-label={`${streak} day streak`}>
+                <svg viewBox="0 0 140 140" role="img">
+                  <circle className="orbit-base" cx="70" cy="70" r="58" />
+                  <circle
+                    className="orbit-progress"
+                    cx="70"
+                    cy="70"
+                    r="58"
+                    style={{
+                      strokeDasharray: `${streakProgress * 3.64} 364`,
+                    }}
+                  />
+                </svg>
+                <div>
+                  <strong>{streak}</strong>
+                  <span>day streak</span>
+                </div>
+              </div>
+
+              <div className="hero-slab">
+                <img src={heroImage} alt="" />
+                <div className="scan-beam" />
+              </div>
+            </div>
+
+            <div className="metrics-grid" aria-label="GitHub metrics">
+              <div>
+                <GitCommitHorizontal size={18} />
+                <strong>{commitsDetected}</strong>
+                <span>Commits</span>
+              </div>
+              <div>
+                <GitBranch size={18} />
+                <strong>{detectedPushes.length}</strong>
+                <span>Pushes</span>
+              </div>
+              <div>
+                <Workflow size={18} />
+                <strong>{repoSummaries.length}</strong>
+                <span>Repos</span>
+              </div>
+              <div>
+                <Target size={18} />
+                <strong>{completions.length}</strong>
+                <span>Quests</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="panel github-panel">
+            <div className="panel-head">
+              <div>
+                <p className="panel-kicker">
+                  <Wifi size={15} />
+                  Sync source
+                </p>
+                <h2>GitHub monitor</h2>
+              </div>
+              <span className="sync-age">{syncAge}</span>
+            </div>
+
+            <form className="github-form" onSubmit={saveGithubSettings}>
+              <div className="field-stack">
+                <label htmlFor="github-user">
+                  <User size={15} />
+                  Username
+                </label>
+                <input
+                  id="github-user"
+                  placeholder="username"
+                  type="text"
+                  value={draftGithubUser}
+                  onChange={(event) => setDraftGithubUser(event.target.value)}
+                />
+              </div>
+              <div className="field-stack">
+                <label htmlFor="watched-repo">
+                  <GitBranch size={15} />
+                  Watched repo
+                </label>
+                <div className="input-group">
+                  <input
+                    id="watched-repo"
+                    placeholder="owner/repo"
+                    type="text"
+                    value={draftWatchedRepo}
+                    onChange={(event) => setDraftWatchedRepo(event.target.value)}
+                  />
+                  <button type="submit">
+                    <Search size={17} />
+                    Connect
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <div className="signal-card" data-state={githubSignalStatus}>
+              <div className="signal-icon">
+                {githubSignalStatus === 'error' ? (
+                  <AlertCircle size={22} />
+                ) : (
+                  <Zap size={22} />
+                )}
+              </div>
+              <div>
+                <strong>{githubSignalMessage}</strong>
+                <span>{latestPush ? latestPush.message : 'Waiting for the next public push'}</span>
+              </div>
+            </div>
+
+            <div className="repo-stack">
+              {repoSummaries.length > 0 ? (
+                repoSummaries.map((repo) => (
+                  <a className="repo-row" href={repo.url} key={repo.name} rel="noreferrer" target="_blank">
+                    <Database size={17} />
+                    <span>
+                      <strong>{repo.name}</strong>
+                      <small>
+                        {repo.pushes} pushes / {repo.commits} commits
+                      </small>
+                    </span>
+                    <ArrowUpRight size={16} />
+                  </a>
+                ))
               ) : (
-                <Wifi size={22} />
+                <div className="empty-row">
+                  <ShieldCheck size={18} />
+                  <span>Public repository pushes will stack here.</span>
+                </div>
               )}
             </div>
-            <div>
-              <strong>{githubSignalMessage}</strong>
-              <span>
-                {githubActivity.checkedAt
-                  ? `Checked ${new Date(githubActivity.checkedAt).toLocaleTimeString()}`
-                  : 'Auto-refreshing every 2 minutes'}
+          </section>
+
+          <section className="panel quest-panel">
+            <div className="panel-head">
+              <div>
+                <p className="panel-kicker">
+                  <Route size={15} />
+                  Backup task
+                </p>
+                <h2>{currentQuest.title}</h2>
+              </div>
+              <span className="tag-chip">
+                {currentQuest.category} / {currentQuest.difficulty}
               </span>
             </div>
-          </div>
 
-          <div className="push-list" aria-label="Latest GitHub pushes">
-            {todayPushes.length > 0 ? (
-              todayPushes.slice(0, 3).map((push) => (
-                <a
-                  className="push-item"
-                  href={push.commitUrl}
-                  key={push.id}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  <GitBranch size={17} />
-                  <span>
-                    <strong>{push.repo}</strong>
-                    <small>{push.message}</small>
-                  </span>
-                  <ArrowUpRight size={16} />
-                </a>
-              ))
-            ) : (
-              <div className="push-empty">
-                <ShieldCheck size={18} />
-                <span>Public pushes from @{githubUser} will appear here.</span>
-              </div>
-            )}
-          </div>
-        </section>
+            <p className="quest-copy">{currentQuest.detail}</p>
 
-        <section className="quest-panel" aria-labelledby="quest-title">
-          <div className="panel-heading">
-            <div>
-              <p className="section-kicker">
-                <Target size={16} />
-                Backup quest
-              </p>
-              <h2 id="quest-title">{currentQuest.title}</h2>
-            </div>
-            <span className="quest-pill">
-              {currentQuest.category} / {currentQuest.difficulty}
-            </span>
-          </div>
-
-          <p className="quest-detail">{currentQuest.detail}</p>
-
-          <div className="action-row">
-            <button disabled={completedToday} type="button" onClick={rerollQuest}>
-              <Shuffle size={17} />
-              Generate
-            </button>
-            <button
-              className="primary-action"
-              disabled={completedToday}
-              type="button"
-              onClick={completeQuest}
-            >
-              <Check size={17} />
-              {completedToday ? 'Complete' : 'Mark done'}
-            </button>
-          </div>
-        </section>
-
-        <section className="streak-panel" aria-labelledby="streak-title">
-          <div className="panel-heading">
-            <div>
-              <p className="section-kicker">
-                <Trophy size={16} />
-                Momentum
-              </p>
-              <h2 id="streak-title">21-day grid</h2>
-            </div>
-            {completedToday ? (
-              <button type="button" onClick={undoToday}>
-                <Undo2 size={17} />
-                Undo today
+            <div className="button-row">
+              <button disabled={completedToday} type="button" onClick={rerollQuest}>
+                <Shuffle size={17} />
+                Generate
               </button>
-            ) : null}
-          </div>
-
-          <div className="day-grid" aria-label="Twenty-one day streak grid">
-            {days.map((day) => {
-              const key = formatDateKey(day)
-              const hasPush = githubPushDates.has(key)
-              const hasManual = manualDates.has(key)
-              const isComplete = hasPush || hasManual
-
-              return (
-                <div
-                  className="day-cell"
-                  data-complete={isComplete}
-                  data-source={hasPush ? 'github' : hasManual ? 'manual' : 'open'}
-                  key={key}
-                  title={`${key}${isComplete ? ' complete' : ' open'}`}
-                >
-                  <span>{day.toLocaleDateString(undefined, { weekday: 'short' })}</span>
-                  <strong>{day.getDate()}</strong>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-
-        <section className="command-panel" aria-labelledby="command-title">
-          <div>
-            <p className="section-kicker">
-              <Terminal size={16} />
-              Ship line
-            </p>
-            <h2 id="command-title">Commit and push</h2>
-          </div>
-          <code>{commitCommand}</code>
-          <div className="action-row">
-            <button type="button" onClick={copyCommitCommand}>
-              <Copy size={17} />
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-            <button type="button" onClick={exportLog}>
-              <Download size={17} />
-              Export log
-            </button>
-          </div>
-        </section>
-
-        <section className="history-panel" id="history">
-          <div className="panel-heading">
-            <div>
-              <p className="section-kicker">
-                <History size={16} />
-                Timeline
-              </p>
-              <h2>Recent activity</h2>
+              <button
+                className="primary-action"
+                disabled={completedToday}
+                type="button"
+                onClick={completeQuest}
+              >
+                <Check size={17} />
+                {completedToday ? 'Locked' : 'Mark done'}
+              </button>
             </div>
-            <span className="history-count">{timelineItems.length} items</span>
-          </div>
+          </section>
 
-          <div className="history-list">
-            {timelineItems.length > 0 ? (
-              timelineItems.map((item) =>
-                item.href ? (
-                  <a
-                    className="history-item"
-                    href={item.href}
-                    key={item.id}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    <Activity size={17} />
-                    <span>
-                      <small>{item.date} / {item.meta}</small>
-                      <strong>{item.detail}</strong>
-                    </span>
-                    <ExternalLink size={16} />
-                  </a>
-                ) : (
-                  <article className="history-item" key={item.id}>
-                    <Activity size={17} />
-                    <span>
-                      <small>{item.date} / {item.meta}</small>
-                      <strong>{item.title}</strong>
-                    </span>
-                  </article>
-                ),
-              )
-            ) : (
-              <div className="empty-state">
-                <Flame size={18} />
-                <span>No activity logged yet.</span>
+          <section className="panel streak-panel">
+            <div className="panel-head">
+              <div>
+                <p className="panel-kicker">
+                  <TrendingUp size={15} />
+                  Momentum
+                </p>
+                <h2>28-day runway</h2>
               </div>
-            )}
-          </div>
+              <div className="legend">
+                <span data-kind="github">GitHub</span>
+                <span data-kind="quest">Quest</span>
+              </div>
+            </div>
+
+            <div className="day-grid" aria-label="Twenty-eight day streak grid">
+              {days.map((day) => {
+                const key = formatDateKey(day)
+                const hasPush = githubPushDates.has(key)
+                const hasManual = manualDates.has(key)
+                const isComplete = hasPush || hasManual
+
+                return (
+                  <div
+                    className="day-cell"
+                    data-complete={isComplete}
+                    data-source={hasPush ? 'github' : hasManual ? 'quest' : 'open'}
+                    key={key}
+                    title={`${key}${isComplete ? ' complete' : ' open'}`}
+                  >
+                    <span>{day.toLocaleDateString(undefined, { weekday: 'short' })}</span>
+                    <strong>{day.getDate()}</strong>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+
+          <section className="panel command-panel" id="command">
+            <div className="panel-head">
+              <div>
+                <p className="panel-kicker">
+                  <Command size={15} />
+                  Run
+                </p>
+                <h2>Commit line</h2>
+              </div>
+              <span className="tag-chip">main</span>
+            </div>
+
+            <code>{commandLine}</code>
+
+            <div className="button-row">
+              <button type="button" onClick={copyCommand}>
+                <Copy size={17} />
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+              <button type="button" onClick={exportLog}>
+                <Download size={17} />
+                Export
+              </button>
+            </div>
+          </section>
+
+          <section className="panel activity-panel" id="activity">
+            <div className="panel-head">
+              <div>
+                <p className="panel-kicker">
+                  <History size={15} />
+                  Event stream
+                </p>
+                <h2>Recent activity</h2>
+              </div>
+              <div className="segmented-control" aria-label="Activity filter">
+                {(['all', 'github', 'quest'] as ActivityFilter[]).map((filter) => (
+                  <button
+                    aria-pressed={activityFilter === filter}
+                    data-active={activityFilter === filter}
+                    key={filter}
+                    type="button"
+                    onClick={() => setActivityFilter(filter)}
+                  >
+                    {filter === 'all' ? <ListFilter size={15} /> : null}
+                    {filter}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="activity-list">
+              {filteredTimeline.length > 0 ? (
+                filteredTimeline.map((item) =>
+                  item.href ? (
+                    <a
+                      className="activity-row"
+                      data-type={item.type}
+                      href={item.href}
+                      key={item.id}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      <Activity size={17} />
+                      <span>
+                        <small>
+                          {item.date} / {item.meta}
+                        </small>
+                        <strong>{item.detail}</strong>
+                      </span>
+                      <ExternalLink size={16} />
+                    </a>
+                  ) : (
+                    <article className="activity-row" data-type={item.type} key={item.id}>
+                      <Layers3 size={17} />
+                      <span>
+                        <small>
+                          {item.date} / {item.meta}
+                        </small>
+                        <strong>{item.title}</strong>
+                      </span>
+                    </article>
+                  ),
+                )
+              ) : (
+                <div className="empty-row">
+                  <SlidersHorizontal size={18} />
+                  <span>No events match this filter.</span>
+                </div>
+              )}
+            </div>
+          </section>
         </section>
       </section>
     </main>
